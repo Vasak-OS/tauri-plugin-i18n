@@ -13,7 +13,7 @@ use crate::backend::{load_data, load_data_with};
 fn bloquear<T>(candado: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     candado
         .lock()
-        .unwrap_or_else(|envenenado| envenenado.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[derive(Debug)]
@@ -70,7 +70,7 @@ impl<R: Runtime> PluginI18n<R> {
     pub fn translate(&self, key: &str) -> Option<&str> {
         let locale = bloquear(&self.locale);
 
-        self.data.get(locale.as_str())?.get(key).map(|k| k.as_str())
+        self.data.get(locale.as_str())?.get(key).map(String::as_str)
     }
 
     ///
