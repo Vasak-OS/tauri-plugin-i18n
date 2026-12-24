@@ -60,18 +60,26 @@ pub fn load_data_with(
 /// Parsea un catálogo y lo mezcla sobre lo ya acumulado, clave por clave.
 ///
 /// Un catálogo que no parsea se saltea sin tumbar al resto: la misma política
-/// que el caso de ejecución, sólo que acá la fuente está dentro del binario.
+/// que el caso de ejecución, sólo que acá la fuente está dentro del binario. Se
+/// avisa cuál se saltó y por qué, igual que en disco: sin esto, un `.yml` embebido
+/// con sintaxis rota o una extensión no soportada se descarta callado y la
+/// aplicación no puede distinguirlo de una traducción que falta.
 fn merge_parsed(
     acc: &mut BTreeMap<String, BTreeMap<String, String>>,
     content: &str,
     ext: &str,
     locale: &str,
 ) {
-    if let Ok(trs) = parse_file(content, ext, locale) {
-        trs.into_iter().for_each(|(loc, val)| {
-            let flattened = flatten_keys("", &val);
-            acc.entry(loc).or_default().extend(flattened);
-        });
+    match parse_file(content, ext, locale) {
+        Ok(trs) => {
+            trs.into_iter().for_each(|(loc, val)| {
+                let flattened = flatten_keys("", &val);
+                acc.entry(loc).or_default().extend(flattened);
+            });
+        }
+        Err(e) => {
+            eprintln!("[i18n] se salta el catálogo embebido {locale}.{ext}: {e}");
+        }
     }
 }
 
@@ -669,5 +677,28 @@ mod tests {
             valor("en", "vistas.inicio.titulo").as_deref(),
             Some("Hello")
         );
+    }
+
+    #[test]
+    fn un_catalogo_embebido_roto_o_de_extension_no_soportada_se_saltea_y_el_valido_queda() {
+        let datos = load_data_with(
+            None,
+            &[
+                ("es", "yml", "inicio:\n  titulo: Hola\n"),
+                ("xx", "yml", "esto: no es: yaml válido\n"),
+                ("yy", "txt", "inicio: nada"),
+            ],
+        );
+        // El válido sigue cargado y con su texto.
+        assert_eq!(
+            datos
+                .get("es")
+                .and_then(|m| m.get("inicio.titulo"))
+                .map(String::as_str),
+            Some("Hola")
+        );
+        // Los rotos no dejan ni un idioma vacío a medio cargar.
+        assert!(!datos.contains_key("xx"));
+        assert!(!datos.contains_key("yy"));
     }
 }

@@ -34,7 +34,8 @@ pub fn init_with_path<R: Runtime>(
 /// Inicializa el plugin con catálogos que la aplicación embebió en su binario.
 ///
 /// Cada entrada es `(idioma, extensión, contenido)` —por ejemplo
-/// `("es", "yml", include_str!("../locales/es.yml"))`—. Es la forma de traducir
+/// `("es".to_string(), "yml".to_string(), include_str!("../locales/es.yml").to_string())`—.
+/// Es la forma de traducir
 /// donde no hay un directorio de catálogos en disco: en Android y en iOS no
 /// existe ni la ruta relativa al ejecutable ni `/usr/share/<paquete>/locales`,
 /// así que sin datos embebidos la interfaz sale en claves crudas.
