@@ -1,6 +1,6 @@
 [package]
 name = "tauri-plugin-i18n-vsk"
-version = "2.3.2"
+version = "2.4.0"
 authors = ["Rohit Singh <razein@wizql.com>", "Joaquin (Pato) Decima <jdecima@vasak.net.ar>"]
 description = "Internationalization plugin using rust_i18n for tauri apps."
 edition = "2021"
@@ -24,3 +24,9 @@ globwalk = "0.9"
 
 [build-dependencies]
 tauri-plugin = { version = "2", features = ["build"] }
+
+[dev-dependencies]
+# El runtime simulado (`tauri::test`) para registrar el plugin en un app de
+# prueba y ejercitar `init_with_data` y `PluginI18n::new_with_data` sin webview
+# ni escritorio. Sólo afecta a las pruebas: no se propaga a quien usa el plugin.
+tauri = { version = "2", features = ["test"] }

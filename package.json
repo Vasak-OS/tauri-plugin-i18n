@@ -1,6 +1,6 @@
 {
   "name": "@vasakgroup/tauri-plugin-i18n",
-  "version": "2.3.2",
+  "version": "2.4.0",
   "authors": [
     "Rohit Singh <razein@wizql.com>",
     "Joaquin (Pato) Decima <jdecima@vasak.net.ar>"
@@ -37,11 +37,11 @@
     }
   },
   "devDependencies": {
-    "@rollup/plugin-typescript": "^12.3.1",
-    "rollup": "^4.70.1",
+    "@rollup/plugin-typescript": "^12.4.0",
+    "rollup": "^4.71.1",
     "typescript": "^5.9.3",
     "tslib": "^2.9.1",
-    "vue": "^3.5.47"
+    "vue": "^3.5.48"
   },
   "publishConfig": {
     "access": "public"

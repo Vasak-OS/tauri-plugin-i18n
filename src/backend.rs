@@ -12,17 +12,38 @@ type Translations = BTreeMap<Locale, Value>;
 include!(concat!(env!("OUT_DIR"), "/bundled_locales.rs"));
 
 pub fn load_data(runtime_path: Option<&str>) -> BTreeMap<String, BTreeMap<String, String>> {
+    load_data_with(runtime_path, &[])
+}
+
+/// Como `load_data`, pero con los catálogos que la aplicación embebió en su
+/// propio binario además de los compilados en el plugin.
+///
+/// Es lo que hace que las traducciones anden donde no hay un directorio de
+/// catálogos en disco —Android, iOS—: ahí ni las rutas relativas al ejecutable
+/// ni `/usr/share/<paquete>/locales` existen, así que sin datos embebidos la
+/// interfaz sale en claves crudas (`inicio.titulo` en lugar del texto). La
+/// aplicación pasa sus `.yml` con `include_str!` y quedan dentro del binario.
+///
+/// Las tres fuentes se superponen, cada una le gana a la anterior:
+/// 1. lo compilado en el plugin (`get_bundled_data()`), vacío por omisión;
+/// 2. lo que embebió la aplicación (`app_bundled`);
+/// 3. el catálogo de ejecución en disco (`runtime_path`), si existe, para poder
+///    cambiar una traducción sin recompilar.
+pub fn load_data_with(
+    runtime_path: Option<&str>,
+    app_bundled: &[(&str, &str, &str)],
+) -> BTreeMap<String, BTreeMap<String, String>> {
     let mut final_result: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
 
     //Load the Bundled Data (Compile-time)
     // get_bundled_data() returns Vec<(locale_name, extension, file_content)>
     for (locale, ext, content) in get_bundled_data() {
-        if let Ok(trs) = parse_file(content, ext, locale) {
-            trs.into_iter().for_each(|(loc, val)| {
-                let flattened = flatten_keys("", &val);
-                final_result.entry(loc).or_default().extend(flattened);
-            });
-        }
+        merge_parsed(&mut final_result, content, ext, locale);
+    }
+
+    // Lo que embebió la aplicación le gana a lo compilado en el plugin.
+    for (locale, ext, content) in app_bundled {
+        merge_parsed(&mut final_result, content, ext, locale);
     }
 
     //Add runtime overrides if any
@@ -34,6 +55,32 @@ pub fn load_data(runtime_path: Option<&str>) -> BTreeMap<String, BTreeMap<String
     }
 
     final_result
+}
+
+/// Parsea un catálogo y lo mezcla sobre lo ya acumulado, clave por clave.
+///
+/// Un catálogo que no parsea se saltea sin tumbar al resto: la misma política
+/// que el caso de ejecución, sólo que acá la fuente está dentro del binario. Se
+/// avisa cuál se saltó y por qué, igual que en disco: sin esto, un `.yml` embebido
+/// con sintaxis rota o una extensión no soportada se descarta callado y la
+/// aplicación no puede distinguirlo de una traducción que falta.
+fn merge_parsed(
+    acc: &mut BTreeMap<String, BTreeMap<String, String>>,
+    content: &str,
+    ext: &str,
+    locale: &str,
+) {
+    match parse_file(content, ext, locale) {
+        Ok(trs) => {
+            trs.into_iter().for_each(|(loc, val)| {
+                let flattened = flatten_keys("", &val);
+                acc.entry(loc).or_default().extend(flattened);
+            });
+        }
+        Err(e) => {
+            eprintln!("[i18n] se salta el catálogo embebido {locale}.{ext}: {e}");
+        }
+    }
 }
 
 pub fn is_debug() -> bool {
@@ -118,7 +165,10 @@ fn load_locales<F: Fn(&str) -> bool>(
             .and_then(|s| s.split('.').next_back())
             .filter(|l| !l.is_empty())
         else {
-            eprintln!("[i18n] se salta {}: no se pudo deducir el idioma", entry.display());
+            eprintln!(
+                "[i18n] se salta {}: no se pudo deducir el idioma",
+                entry.display()
+            );
             continue;
         };
 
@@ -127,7 +177,8 @@ fn load_locales<F: Fn(&str) -> bool>(
         };
 
         let mut content = String::new();
-        match File::open(&entry).and_then(|f| std::io::BufReader::new(f).read_to_string(&mut content))
+        match File::open(&entry)
+            .and_then(|f| std::io::BufReader::new(f).read_to_string(&mut content))
         {
             Ok(_) => {}
             Err(e) => {
@@ -355,8 +406,7 @@ mod tests {
     /// directorio compartido hace que se borren los archivos entre ellas y el fallo
     /// aparece y desaparece según el orden.
     fn con_catalogos(quien: &str, archivos: &[(&str, &str)]) -> std::path::PathBuf {
-        let base =
-            std::env::temp_dir().join(format!("i18n-cat-{}-{quien}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("i18n-cat-{}-{quien}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         for (nombre, contenido) in archivos {
@@ -372,7 +422,10 @@ mod tests {
         // fallan todas.
         let v = json(r#"{"views":{"home":{"title":"Hola","sub":{"a":"A"}}},"suelta":"S"}"#);
         let plano = flatten_keys("", &v);
-        assert_eq!(plano.get("views.home.title").map(String::as_str), Some("Hola"));
+        assert_eq!(
+            plano.get("views.home.title").map(String::as_str),
+            Some("Hola")
+        );
         assert_eq!(plano.get("views.home.sub.a").map(String::as_str), Some("A"));
         assert_eq!(plano.get("suelta").map(String::as_str), Some("S"));
         assert_eq!(plano.len(), 3);
@@ -451,8 +504,18 @@ mod tests {
     fn el_formato_v2_reparte_por_idioma() {
         let contenido = "_version: 2\nsaludo:\n  es: Hola\n  en: Hello\n";
         let trs = parse_file(contenido, "yml", "es").expect("parsea");
-        assert_eq!(flatten_keys("", &trs["es"]).get("saludo").map(String::as_str), Some("Hola"));
-        assert_eq!(flatten_keys("", &trs["en"]).get("saludo").map(String::as_str), Some("Hello"));
+        assert_eq!(
+            flatten_keys("", &trs["es"])
+                .get("saludo")
+                .map(String::as_str),
+            Some("Hola")
+        );
+        assert_eq!(
+            flatten_keys("", &trs["en"])
+                .get("saludo")
+                .map(String::as_str),
+            Some("Hello")
+        );
     }
 
     #[test]
@@ -460,8 +523,16 @@ mod tests {
         let mut a = json(r#"{"vista":{"titulo":"T","sub":"S"}}"#);
         merge_value(&mut a, &json(r#"{"vista":{"sub":"S2"},"otra":"O"}"#));
         let plano = flatten_keys("", &a);
-        assert_eq!(plano.get("vista.titulo").map(String::as_str), Some("T"), "no se perdió");
-        assert_eq!(plano.get("vista.sub").map(String::as_str), Some("S2"), "el nuevo gana");
+        assert_eq!(
+            plano.get("vista.titulo").map(String::as_str),
+            Some("T"),
+            "no se perdió"
+        );
+        assert_eq!(
+            plano.get("vista.sub").map(String::as_str),
+            Some("S2"),
+            "el nuevo gana"
+        );
         assert_eq!(plano.get("otra").map(String::as_str), Some("O"));
     }
 
@@ -487,7 +558,10 @@ mod tests {
 
         let datos = load_data(Some(base.to_str().unwrap()));
         assert_eq!(
-            datos.get("es").and_then(|m| m.get("saludo")).map(String::as_str),
+            datos
+                .get("es")
+                .and_then(|m| m.get("saludo"))
+                .map(String::as_str),
             Some("Hola"),
             "el catálogo bueno tiene que cargar igual"
         );
@@ -524,7 +598,10 @@ mod tests {
 
         let datos = load_data(Some(base.to_str().unwrap()));
         assert_eq!(
-            datos.get("es").and_then(|m| m.get("uno")).map(String::as_str),
+            datos
+                .get("es")
+                .and_then(|m| m.get("uno"))
+                .map(String::as_str),
             Some("DESDE-DISCO")
         );
         let _ = std::fs::remove_dir_all(&base);
@@ -536,8 +613,92 @@ mod tests {
         // quedaban bajo un idioma llamado «» que nadie puede seleccionar.
         let base = con_catalogos("sin-idioma", &[(".yml", "a: b\n"), ("es.yml", "c: d\n")]);
         let datos = load_data(Some(base.to_str().unwrap()));
-        assert!(!datos.contains_key(""), "{:?}", datos.keys().collect::<Vec<_>>());
+        assert!(
+            !datos.contains_key(""),
+            "{:?}",
+            datos.keys().collect::<Vec<_>>()
+        );
         assert!(datos.contains_key("es"));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn los_catalogos_embebidos_dan_textos_sin_directorio_en_disco() {
+        // El bug de Android/iOS: no hay directorio de catálogos en disco, así que
+        // sin datos embebidos la interfaz mostraba `inicio.titulo` crudo.
+        let datos = load_data_with(None, &[("es", "yml", "inicio:\n  titulo: Hola\n")]);
+        assert_eq!(
+            datos
+                .get("es")
+                .and_then(|m| m.get("inicio.titulo"))
+                .map(String::as_str),
+            Some("Hola")
+        );
+    }
+
+    #[test]
+    fn el_catalogo_de_ejecucion_le_gana_a_lo_embebido_por_la_aplicacion() {
+        let base = con_catalogos("gana-a-embebido", &[("es.yml", "clave: DESDE-DISCO\n")]);
+
+        let datos = load_data_with(
+            Some(base.to_str().unwrap()),
+            &[("es", "yml", "clave: EMBEBIDO\notra: SOLO-EMBEBIDA\n")],
+        );
+        let es = datos.get("es").expect("idioma es");
+        assert_eq!(es.get("clave").map(String::as_str), Some("DESDE-DISCO"));
+        // Lo que el disco no toca sigue viniendo del binario.
+        assert_eq!(es.get("otra").map(String::as_str), Some("SOLO-EMBEBIDA"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn lo_embebido_cubre_varios_idiomas_y_claves_anidadas_con_ruta_inexistente() {
+        let datos = load_data_with(
+            Some("/no/existe/en/ninguna/parte"),
+            &[
+                (
+                    "es",
+                    "yml",
+                    "vistas:\n  inicio:\n    titulo: Hola\n    sub:\n      a: A\n",
+                ),
+                ("en", "yml", "vistas:\n  inicio:\n    titulo: Hello\n"),
+            ],
+        );
+        let valor = |loc: &str, k: &str| {
+            datos
+                .get(loc)
+                .and_then(|m| m.get(k))
+                .map(String::as_str)
+                .map(str::to_owned)
+        };
+        assert_eq!(valor("es", "vistas.inicio.titulo").as_deref(), Some("Hola"));
+        assert_eq!(valor("es", "vistas.inicio.sub.a").as_deref(), Some("A"));
+        assert_eq!(
+            valor("en", "vistas.inicio.titulo").as_deref(),
+            Some("Hello")
+        );
+    }
+
+    #[test]
+    fn un_catalogo_embebido_roto_o_de_extension_no_soportada_se_saltea_y_el_valido_queda() {
+        let datos = load_data_with(
+            None,
+            &[
+                ("es", "yml", "inicio:\n  titulo: Hola\n"),
+                ("xx", "yml", "esto: no es: yaml válido\n"),
+                ("yy", "txt", "inicio: nada"),
+            ],
+        );
+        // El válido sigue cargado y con su texto.
+        assert_eq!(
+            datos
+                .get("es")
+                .and_then(|m| m.get("inicio.titulo"))
+                .map(String::as_str),
+            Some("Hola")
+        );
+        // Los rotos no dejan ni un idioma vacío a medio cargar.
+        assert!(!datos.contains_key("xx"));
+        assert!(!datos.contains_key("yy"));
     }
 }
