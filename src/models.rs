@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, sync::Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-use crate::backend::load_data;
+use crate::backend::{load_data, load_data_with};
 
 /// Toma el candado sin morirse si quedó envenenado.
 ///
@@ -11,7 +11,9 @@ use crate::backend::load_data;
 /// `None` para todo: la aplicación se queda mostrando las claves crudas para
 /// siempre. El idioma es una cadena; recuperarla es mejor que perder los textos.
 fn bloquear<T>(candado: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    candado.lock().unwrap_or_else(|envenenado| envenenado.into_inner())
+    candado
+        .lock()
+        .unwrap_or_else(|envenenado| envenenado.into_inner())
 }
 
 #[derive(Debug)]
@@ -36,6 +38,26 @@ impl<R: Runtime> PluginI18n<R> {
     }
 
     ///
+    /// Igual que `new`, pero con los catálogos que la aplicación embebió en su
+    /// binario (ver `backend::load_data_with`). Es lo que permite traducir
+    /// donde no hay directorio de catálogos en disco, como Android o iOS.
+    ///
+    pub fn new_with_data(
+        app: tauri::AppHandle<R>,
+        locale: String,
+        locales_path: Option<String>,
+        app_bundled: &[(&str, &str, &str)],
+    ) -> Self {
+        // Load data from bundled catalogs plus the runtime path override if any
+        let data = load_data_with(locales_path.as_deref(), app_bundled);
+        Self {
+            app,
+            data,
+            locale: Mutex::new(locale),
+        }
+    }
+
+    ///
     /// Gets the available locales
     ///
     pub fn available_locales(&self) -> Vec<String> {
@@ -48,10 +70,7 @@ impl<R: Runtime> PluginI18n<R> {
     pub fn translate(&self, key: &str) -> Option<&str> {
         let locale = bloquear(&self.locale);
 
-        self.data
-            .get(locale.as_str())?
-            .get(key)
-            .map(|k| k.as_str())
+        self.data.get(locale.as_str())?.get(key).map(|k| k.as_str())
     }
 
     ///
