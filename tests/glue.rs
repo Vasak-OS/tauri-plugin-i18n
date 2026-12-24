@@ -44,30 +44,49 @@ fn sin_idioma_el_setup_usa_en_por_omision() {
     assert_eq!(i18n.translate("inicio.titulo"), Some("Hello"));
 }
 
+/// Directorio temporal que se borra por `Drop`, incluso si la prueba paniquea.
+struct DirTemporal(std::path::PathBuf);
+
+impl DirTemporal {
+    fn nuevo(quien: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("i18n-glue-{}-{quien}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for DirTemporal {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn el_setup_respeta_la_ruta_de_catalogos_y_le_gana_a_lo_embebido() {
-    let dir = std::env::temp_dir().join(format!("i18n-glue-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("es.yml"), "inicio:\n  titulo: DESDE-DISCO\n").unwrap();
+    let dir = DirTemporal::nuevo("ruta");
+    std::fs::write(dir.0.join("es.yml"), "inicio:\n  titulo: DESDE-DISCO\n").unwrap();
 
     let app = app_con(
         Some("es"),
         vec![("es", "yml", ES)],
-        Some(dir.to_string_lossy().to_string()),
+        Some(dir.0.to_string_lossy().to_string()),
     );
     let i18n = app.state::<PluginI18n<MockRuntime>>();
     assert_eq!(i18n.translate("inicio.titulo"), Some("DESDE-DISCO"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn sin_ruta_ni_directorio_descubierto_igual_traduce_lo_embebido() {
-    // Sin `locales_path` el setup busca el directorio; en el entorno de pruebas
-    // puede no existir y entonces avisa y sigue con lo empaquetado.
-    let app = app_con(Some("es"), vec![("es", "yml", ES)], None);
+fn sin_ruta_el_setup_traduce_con_lo_embebido() {
+    // Valor inconfundible: si sale exactamente éste, la fuente es lo embebido y
+    // no un catálogo en disco que el descubrimiento haya encontrado.
+    let app = app_con(
+        Some("es"),
+        vec![("es", "yml", "inicio:\n  titulo: HOLA-EMBEBIDO-7F3A\n")],
+        None,
+    );
     let i18n = app.state::<PluginI18n<MockRuntime>>();
-    assert!(i18n.available_locales().contains(&"es".to_string()));
+    assert_eq!(i18n.translate("inicio.titulo"), Some("HOLA-EMBEBIDO-7F3A"));
 }
 
 #[test]
